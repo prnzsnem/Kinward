@@ -51,6 +51,10 @@ Vite proxies `/api` to the backend at `127.0.0.1:8080`. The browser uses same-or
 
 `start-backend.sh` explicitly loads `.env`. Spring Boot does not automatically load that file when invoked directly with Maven. If running `./mvnw spring-boot:run` manually, export the environment variables yourself.
 
+## Android and iOS
+
+The [Kinward mobile app](mobile/README.md) runs the family dashboard in a native Expo shell. Configure it with the HTTPS origin serving your dashboard and same-origin API before running it on a phone or simulator.
+
 ## Tests
 
 ```bash

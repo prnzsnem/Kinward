@@ -13,8 +13,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.*;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.csrf.*;
+import org.springframework.security.web.session.SessionManagementFilter;
 import org.springframework.web.cors.*;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
@@ -56,7 +56,8 @@ class SecurityConfiguration {
                 .authenticationEntryPoint((req, res, ex) -> jsonError(res, 401, "Please sign in."))
                 .accessDeniedHandler((req, res, ex) -> jsonError(res, 403, "Request denied. Refresh and try again.")))
             .headers(h -> h.contentSecurityPolicy(c -> c.policyDirectives("default-src 'none'; frame-ancestors 'none'")))
-            .addFilterBefore(sessionFilter, UsernamePasswordAuthenticationFilter.class).build();
+            // Restoring a Kinward session must not trigger Spring's login-time CSRF reset.
+            .addFilterAfter(sessionFilter, SessionManagementFilter.class).build();
     }
     static void jsonError(HttpServletResponse response, int status, String message) throws IOException {
         response.setStatus(status);

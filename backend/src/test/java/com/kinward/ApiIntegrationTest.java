@@ -83,7 +83,9 @@ class ApiIntegrationTest {
         String password=db.queryForObject("SELECT password_hash FROM users",String.class);
         assertThat(password).startsWith("$2a$12$").doesNotContain("correct-horse");
         assertThat(db.queryForObject("SELECT token_hash FROM auth_sessions",String.class)).isEqualTo(Tokens.hash(user.session.getValue()));
-        ok(call(user,"GET","/auth/me",null),200);
+        var authenticatedRead = call(user,"GET","/auth/me",null);
+        ok(authenticatedRead,200);
+        assertThat(authenticatedRead.getResponse().getCookie("XSRF-TOKEN")).isNull();
         ok(call(user,"POST","/auth/logout",null),204);
         ok(call(user,"GET","/auth/me",null),401);
     }
