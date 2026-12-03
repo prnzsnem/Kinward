@@ -1,0 +1,42 @@
+name: kinward
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kinward
+      POSTGRES_USER: kinward
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run ./scripts/setup.sh first}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - kinward_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kinward -d kinward"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      DB_URL: jdbc:postgresql://postgres:5432/kinward
+      DB_USERNAME: kinward
+      DB_PASSWORD: ${DB_PASSWORD:?Run ./scripts/setup.sh first}
+      SECURE_COOKIES: ${SECURE_COOKIES:-true}
+      CORS_ALLOWED_ORIGIN: http://localhost:5173
+    ports:
+      - "127.0.0.1:8080:8080"
+  admin-web:
+    build: ./admin-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:5173:8080"
+volumes:
+  kinward_pgdata:
