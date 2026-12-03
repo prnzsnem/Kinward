@@ -5,7 +5,7 @@
 - Java 25 backend, React/TypeScript dashboard, PostgreSQL and Flyway.
 - Corrected build structure, Maven Wrapper and reproducible frontend lockfile.
 - Registration/login/logout with revocable cookie sessions, CSRF, password hashing and basic auth throttling.
-- Family creation, role-checked invitations, acceptance, revocation, owner-controlled role changes/removal, voluntary departure.
+- Family creation, email and nearby sharing for private invitations, explicit acceptance, revocation, and owner-managed roles and departure approvals.
 - Transactional audit events and tenant access checks.
 - Manager-only archival of device records; separate personal-consent withdrawal; no age-based privilege differences among ordinary members.
 - Device inventory and policy preferences clearly labeled as unenforced.

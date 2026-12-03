@@ -56,6 +56,7 @@ export type Member = {
   email: string;
   fullName: string;
   role: Family["role"];
+  leaveRequested?: boolean;
 };
 export type Device = {
   id: string;

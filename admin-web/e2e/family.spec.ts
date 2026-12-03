@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 const password = "correct-horse-battery";
-async function register(page: Page, name: string, email: string) {
-  await page.goto("/");
+async function register(page: Page, name: string, email: string, path = "/") {
+  await page.goto(path);
   await page
     .getByRole("button", { name: "New to Kinward? Create an account" })
     .click();
@@ -43,8 +43,14 @@ test("owner invites member; member consents; only manager archives records", asy
   expect(code).toHaveLength(43);
   const memberContext = await browser.newContext();
   const member = await memberContext.newPage();
-  await register(member, "Sam Demo", memberEmail);
-  await member.getByLabel("Private invitation code").fill(code);
+  const emailLink = await page
+    .getByRole("link", { name: "Open email draft" })
+    .getAttribute("href");
+  expect(new URL(emailLink!).searchParams.get("body")).toContain(
+    `/#invite=${code}`,
+  );
+  await register(member, "Sam Demo", memberEmail, `/#invite=${code}`);
+  await expect(member.getByLabel("Private invitation code")).toHaveValue(code);
   await member
     .getByRole("button", { name: "Join family", exact: true })
     .click();
@@ -122,6 +128,17 @@ test("owner invites member; member consents; only manager archives records", asy
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   await expect(
     page.getByText("device record archived", { exact: true }),
+  ).toBeVisible();
+  await member.getByRole("button", { name: "Request to leave" }).click();
+  await expect(member.getByText("Leave request pending")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Members", exact: true }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Approve departure" }).click();
+  await expect(page.getByText("Departure approved.")).toBeVisible();
+  await member.reload();
+  await expect(
+    member.getByRole("heading", { name: "Create a family", exact: true }),
   ).toBeVisible();
   expect(errors).toEqual([]);
   await memberContext.close();

@@ -188,7 +188,12 @@ class ApiIntegrationTest {
     @Test void leavingRevokesConsentAndRejoiningDoesNotRestoreIt() throws Exception {
         var owner=register("owner@example.com");var member=register("member@example.com");String f=family(owner);join(owner,member,f,"MEMBER");
         ok(call(member,"POST","/families/"+f+"/devices",Map.of("deviceName","Phone","platform","IOS","consentConfirmed",true)),201);
-        ok(call(member,"DELETE","/families/"+f+"/members/"+member.id,null),204);
+        ok(call(member,"DELETE","/families/"+f+"/members/"+member.id,null),403);
+        ok(call(member,"POST","/families/"+f+"/leave-requests",null),204);
+        ok(call(member,"POST","/families/"+f+"/leave-requests",null),204);
+        assertThat(ok(call(member,"GET","/families/"+f+"/members",null),200).get(1).get("leaveRequested").asBoolean()).isTrue();
+        assertThat(db.queryForObject("SELECT count(*) FROM audit_logs WHERE action='MEMBER_LEAVE_REQUESTED'",Integer.class)).isEqualTo(1);
+        ok(call(owner,"DELETE","/families/"+f+"/members/"+member.id,null),204);
         ok(call(member,"GET","/families/"+f+"/devices",null),403);
         assertThat(db.queryForObject("SELECT count(*) FROM device_consents WHERE revoked_at IS NOT NULL",Integer.class)).isEqualTo(1);
         join(owner,member,f,"MEMBER");

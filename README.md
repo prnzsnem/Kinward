@@ -21,8 +21,8 @@ After the backend and web server start, open **http://localhost:5173**. Always u
 1. Create an account (password: 12+ characters, at most 72 UTF-8 bytes).
 2. Create a family workspace. You become its owner.
 3. Open Members and create an invitation for another email address.
-4. Copy the private invitation code and deliver it directly to that person. No email is sent by Kinward in this version.
-5. In a separate browser profile/private window, the invitee creates their account with the matching email and selects **Create or join a family** to accept the code.
+4. Share the invitation by email or copy its private code. On mobile, **Share with a nearby phone** opens the system share sheet, where supported phones can use AirDrop or Quick Share.
+5. The invitee opens the join link or pastes the code in **Create or join a family**. They sign in with the invited email and confirm that they want to join.
 6. Use Members to manage roles, Devices to manage records, Policies to store preferences, and Activity to inspect changes.
 
 Stop without deleting data: `docker compose down`. The PostgreSQL named volume retains your database. Do not use `down -v` unless you intend to delete that local database.
@@ -54,6 +54,19 @@ Vite proxies `/api` to the backend at `127.0.0.1:8080`. The browser uses same-or
 ## Android and iOS
 
 The [Kinward mobile app](mobile/README.md) runs the family dashboard in a native Expo shell. Configure it with the HTTPS origin serving your dashboard and same-origin API before running it on a phone or simulator.
+
+Nearby sharing uses the phone’s system share sheet. The recipient joins using their invited email and can then create their own device record with explicit consent. In **Members**, a non-owner can request to leave and the owner can approve the departure. Members can withdraw device consent while a departure request is pending.
+
+## Invitation email
+
+The dashboard can open a prefilled email draft or copy a private code. For automatic delivery, pass these settings to the backend process or Compose backend service:
+
+- `APP_INVITATION_ORIGIN` is the public HTTPS dashboard origin, with no path.
+- `APP_INVITATION_MAIL_FROM` is the sender address authorized by your mail provider.
+- `SPRING_MAIL_HOST` and `SPRING_MAIL_PORT` identify your SMTP relay.
+- Configure the relay’s authentication and TLS settings through Spring Boot’s `spring.mail` properties. Supply any credentials through your deployment’s secret settings.
+
+Each invitation includes a private join link and matching code. If automatic delivery fails, the email draft and copy-code actions remain available.
 
 ## Tests
 

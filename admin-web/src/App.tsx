@@ -265,7 +265,13 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showSetup, setShowSetup] = useState(false);
+  const [invitationCode, setInvitationCode] = useState(() => {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get(
+      "invite",
+    );
+    return code && /^[A-Za-z0-9_-]{43}$/.test(code) ? code : "";
+  });
+  const [showSetup, setShowSetup] = useState(Boolean(invitationCode));
   const [message, setMessage] = useState("");
   const refresh = useCallback(async (preferred?: string) => {
     const list = await api<Family[]>("/families");
@@ -305,9 +311,22 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
               method: "POST",
               body: body({ token: String(fields.get("token")).trim() }),
             });
+      const addDevice =
+        kind === "join" &&
+        invitationCode &&
+        new URLSearchParams(window.location.hash.slice(1)).get("device") ===
+          "1";
+      if (kind === "join" && invitationCode) {
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
+        setInvitationCode("");
+      }
       await refresh("id" in result ? result.id : result.familyId);
       setShowSetup(false);
-      setTab("Overview");
+      setTab(addDevice ? "Devices" : "Overview");
       form.reset();
       setMessage(
         kind === "create"
@@ -474,6 +493,7 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
                     Private invitation code
                     <input
                       name="token"
+                      defaultValue={invitationCode}
                       autoComplete="off"
                       spellCheck={false}
                       required
@@ -495,7 +515,6 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
             user={user}
             tab={tab}
             setTab={setTab}
-            onFamilyChange={() => refresh()}
           />
         )}
         <footer>
@@ -513,13 +532,11 @@ function Workspace({
   user,
   tab,
   setTab,
-  onFamilyChange,
 }: {
   family: Family;
   user: User;
   tab: Tab;
   setTab: (t: Tab) => void;
-  onFamilyChange: () => Promise<void>;
 }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -533,7 +550,13 @@ function Workspace({
   const [newInvite, setNewInvite] = useState<{
     email: string;
     token: string;
+    emailDelivery?: "SENT" | "FAILED" | "MANUAL";
   } | null>(null);
+  const mobileShare = (
+    window as Window & {
+      ReactNativeWebView?: { postMessage: (message: string) => void };
+    }
+  ).ReactNativeWebView;
   const admin = family.role !== "MEMBER";
   const owner = family.role === "OWNER";
   const base = `/families/${family.id}`;
@@ -590,7 +613,7 @@ function Workspace({
       fields = new FormData(form);
     await action(async () => {
       setNewInvite(null);
-      const result = await api<{ email: string; token: string }>(
+      const result = await api<NonNullable<typeof newInvite>>(
         `${base}/invitations`,
         {
           method: "POST",
@@ -599,7 +622,7 @@ function Workspace({
       );
       setNewInvite(result);
       form.reset();
-    }, "Invitation created. Share its private code with the intended recipient.");
+    }, "Invitation created.");
   }
   async function addDevice(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -638,25 +661,25 @@ function Workspace({
     }, "Policy saved. Enforcement is not connected yet.");
   }
   async function removeMember(member: Member) {
+    if (member.userId === user.id) {
+      await action(async () => {
+        await api(`${base}/leave-requests`, { method: "POST" });
+      }, "Leave request sent to the family owner.");
+      return;
+    }
+    const decision = member.leaveRequested ? "Approve departure for" : "Remove";
     if (
       !window.confirm(
-        `${member.userId === user.id ? "Leave this family" : `Remove ${member.fullName}`}? Their active device records and consent will be revoked.`,
+        `${decision} ${member.fullName}? Their active device records and consent will be revoked.`,
       )
     )
       return;
-    if (member.userId === user.id) {
-      setBusy(true);
-      try {
+    await action(
+      async () => {
         await api(`${base}/members/${member.userId}`, { method: "DELETE" });
-        await onFamilyChange();
-      } catch (e) {
-        setError((e as Error).message);
-        setBusy(false);
-      }
-    } else
-      await action(async () => {
-        await api(`${base}/members/${member.userId}`, { method: "DELETE" });
-      }, "Member removed.");
+      },
+      member.leaveRequested ? "Departure approved." : "Member removed.",
+    );
   }
   const memberList = (
     <div className="member-list">
@@ -668,6 +691,7 @@ function Workspace({
               {m.fullName} {m.userId === user.id && <small>(you)</small>}
             </strong>
             <small>{m.email}</small>
+            {m.leaveRequested && <small>Leave request pending</small>}
           </div>
           <span className={`pill ${m.role === "OWNER" ? "green" : ""}`}>
             {human(m.role)}
@@ -696,11 +720,15 @@ function Workspace({
             m.role !== "OWNER" &&
             (owner || m.userId === user.id) && (
               <button
-                disabled={busy}
+                disabled={busy || (m.userId === user.id && m.leaveRequested)}
                 className="danger-text"
                 onClick={() => void removeMember(m)}
               >
-                {m.userId === user.id ? "Leave" : "Remove"}
+                {m.userId === user.id
+                  ? "Request to leave"
+                  : m.leaveRequested
+                    ? "Approve departure"
+                    : "Remove"}
               </button>
             )}
         </div>
@@ -773,8 +801,8 @@ function Workspace({
               <span className="trust-icon">♡</span>
               <h3>Trust comes first.</h3>
               <p>
-                Adults choose to join and can leave at any time. Your family’s
-                owner manages administrator roles.
+                Members request to leave, and the family owner approves
+                departures. Each person can withdraw device consent at any time.
               </p>
               <div className="subtle-note">
                 <strong>We’re just getting started</strong>
@@ -807,9 +835,8 @@ function Workspace({
               <section className="panel">
                 <h3>Invite someone you trust</h3>
                 <p className="muted">
-                  Private codes are shown once and expire in 48 hours. Email
-                  delivery is not connected; send the code directly to the
-                  intended person.
+                  Private invitations expire in 48 hours. Email the join link or
+                  share the code privately with the intended recipient.
                 </p>
                 <form className="invite-form" onSubmit={(e) => void invite(e)}>
                   <label>
@@ -834,6 +861,15 @@ function Workspace({
                 {newInvite && (
                   <div className="invite-secret">
                     <strong>Private code for {newInvite.email}</strong>
+                    {newInvite.emailDelivery === "SENT" && (
+                      <p>Invitation accepted by the mail server.</p>
+                    )}
+                    {newInvite.emailDelivery === "FAILED" && (
+                      <p>
+                        Email delivery failed. Use your email app or copy the
+                        code below.
+                      </p>
+                    )}
                     <label>
                       Invitation code
                       <input
@@ -866,6 +902,29 @@ function Workspace({
                       >
                         Copy code
                       </button>
+                      {mobileShare && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() =>
+                            mobileShare.postMessage(
+                              JSON.stringify({
+                                action: "share-invitation",
+                                token: newInvite.token,
+                              }),
+                            )
+                          }
+                        >
+                          Share with a nearby phone
+                        </button>
+                      )}
+                      <a
+                        href={`mailto:${encodeURIComponent(newInvite.email)}?subject=${encodeURIComponent("Join my Kinward family")}&body=${encodeURIComponent(
+                          `Open ${window.location.origin}/#invite=${newInvite.token} and sign in with ${newInvite.email} to accept.\n\nInvitation code: ${newInvite.token}\nThis invitation expires in 48 hours.`,
+                        )}`}
+                      >
+                        Open email draft
+                      </a>
                       <button
                         className="text-button"
                         onClick={() => setNewInvite(null)}
@@ -952,6 +1011,18 @@ function Workspace({
           </div>
           <section className="panel">
             <h3>Add your device</h3>
+            {admin && (
+              <p>
+                Adding someone else’s phone?{" "}
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setTab("Members")}
+                >
+                  Invite its owner
+                </button>
+              </p>
+            )}
             <form onSubmit={(e) => void addDevice(e)}>
               <div className="columns">
                 <label>

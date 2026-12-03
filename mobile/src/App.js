@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   BackHandler,
   Image,
+  Linking,
   Pressable,
+  Share,
   StatusBar,
   StyleSheet,
   Text,
@@ -64,11 +66,14 @@ function Workspace({ endpoint }) {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (!canGoBack.current || !browser.current) return false;
-      browser.current.goBack();
-      return true;
-    });
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (!canGoBack.current || !browser.current) return false;
+        browser.current.goBack();
+        return true;
+      },
+    );
     return () => subscription.remove();
   }, []);
 
@@ -81,16 +86,41 @@ function Workspace({ endpoint }) {
   function allowNavigation(request) {
     try {
       const url = new URL(request.url);
+      if (url.protocol === "mailto:" && request.isTopFrame !== false) {
+        Linking.openURL(request.url).catch(() => {});
+        return false;
+      }
       return url.origin === endpoint.origin && !url.username && !url.password;
     } catch {
       return false;
     }
   }
 
+  async function shareInvitation({ nativeEvent }) {
+    if (!nativeEvent.url?.startsWith(endpoint.uri)) return;
+
+    try {
+      const message = JSON.parse(nativeEvent.data);
+      if (
+        message?.action !== "share-invitation" ||
+        typeof message.token !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(message.token)
+      )
+        return;
+
+      await Share.share({
+        message: `Join my Kinward family: ${endpoint.uri}#invite=${message.token}&device=1\nInvitation code: ${message.token}`,
+      });
+    } catch {
+      // The dashboard keeps the code available for manual sharing.
+    }
+  }
+
   if (status === "error") {
     return (
       <WorkspaceMessage title="Workspace unavailable" onRetry={retry}>
-        Check your connection and try again. If it still fails, ask your workspace administrator.
+        Check your connection and try again. If it still fails, ask your
+        workspace administrator.
       </WorkspaceMessage>
     );
   }
@@ -103,6 +133,7 @@ function Workspace({ endpoint }) {
         source={{ uri: endpoint.uri }}
         originWhitelist={["*"]}
         onShouldStartLoadWithRequest={allowNavigation}
+        onMessage={shareInvitation}
         onNavigationStateChange={(state) => {
           canGoBack.current = state.canGoBack;
         }}
@@ -138,7 +169,8 @@ export default function App() {
           <Workspace endpoint={workspace} />
         ) : (
           <WorkspaceMessage title="Connect Kinward">
-            Ask your workspace administrator for a build configured with your Kinward server.
+            Ask your workspace administrator for a build configured with your
+            Kinward server.
           </WorkspaceMessage>
         )}
       </SafeAreaView>
@@ -161,7 +193,12 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   logo: { width: 76, height: 76, borderRadius: 18, marginBottom: 24 },
-  title: { color: "#153c2d", fontSize: 29, fontWeight: "700", textAlign: "center" },
+  title: {
+    color: "#153c2d",
+    fontSize: 29,
+    fontWeight: "700",
+    textAlign: "center",
+  },
   description: {
     color: "#375344",
     fontSize: 16,

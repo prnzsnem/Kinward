@@ -6,6 +6,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import java.sql.Timestamp;
@@ -21,7 +23,12 @@ class FamilyController {
     record RoleBody(@NotNull @Pattern(regexp="ADMIN|MEMBER") String role) {}
     private final JdbcTemplate db;
     private final FamilyAccess access;
-    FamilyController(JdbcTemplate db, FamilyAccess access) { this.db = db; this.access = access; }
+    private final InvitationEmail invitationEmail;
+    FamilyController(JdbcTemplate db, FamilyAccess access, InvitationEmail invitationEmail) {
+        this.db = db;
+        this.access = access;
+        this.invitationEmail = invitationEmail;
+    }
     private UUID user(Authentication a) { return UUID.fromString(a.getName()); }
 
     @GetMapping("/families")
@@ -41,12 +48,14 @@ class FamilyController {
     }
     @GetMapping("/families/{family}/members")
     List<Map<String, Object>> members(@PathVariable UUID family, Authentication a) {
-        access.member(family, user(a));
+        UUID actor = user(a);
+        boolean owner = access.member(family, actor).equals("OWNER");
         return db.queryForList("""
-            SELECT u.id AS "userId",u.email,u.full_name AS "fullName",m.role
+            SELECT u.id AS "userId",u.email,u.full_name AS "fullName",m.role,
+              ((? OR u.id=?) AND m.leave_requested_at IS NOT NULL) AS "leaveRequested"
             FROM family_members m JOIN users u ON u.id=m.user_id
             WHERE m.family_id=? AND m.status='ACTIVE' ORDER BY m.joined_at,u.id
-            """, family);
+            """, owner, actor, family);
     }
     @PatchMapping("/families/{family}/members/{target}") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional
     void role(@PathVariable UUID family, @PathVariable UUID target, @Valid @RequestBody RoleBody body, Authentication a) {
@@ -59,19 +68,35 @@ class FamilyController {
         if (body.role().equals("MEMBER")) revokeIssued(family, target);
         access.audit(family, user(a), "MEMBER_ROLE_" + body.role(), "user", target);
     }
+    @PostMapping("/families/{family}/leave-requests") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional
+    void requestLeave(@PathVariable UUID family, Authentication a) {
+        access.lock(family);
+        UUID actor = user(a);
+        if (access.member(family, actor).equals("OWNER"))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The owner cannot request to leave.");
+        int changed = db.update("""
+            UPDATE family_members SET leave_requested_at=now()
+            WHERE family_id=? AND user_id=? AND leave_requested_at IS NULL
+            """, family, actor);
+        if (changed > 0) access.audit(family, actor, "MEMBER_LEAVE_REQUESTED", "user", actor);
+    }
     @DeleteMapping("/families/{family}/members/{target}") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional
     void remove(@PathVariable UUID family, @PathVariable UUID target, Authentication a) {
         access.lock(family);
         UUID actor = user(a);
-        access.member(family, actor);
-        if (!actor.equals(target)) access.owner(family, actor);
+        access.owner(family, actor);
         if (access.member(family, target).equals("OWNER"))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The owner cannot leave or be removed.");
-        db.update("UPDATE family_members SET status='REMOVED' WHERE family_id=? AND user_id=?", family, target);
+        int approved = db.update("""
+            UPDATE family_members SET status='REMOVED',leave_requested_at=NULL
+            WHERE family_id=? AND user_id=? AND leave_requested_at IS NOT NULL
+            """, family, target);
+        if (approved == 0)
+            db.update("UPDATE family_members SET status='REMOVED' WHERE family_id=? AND user_id=?", family, target);
         revokeIssued(family, target);
         db.update("UPDATE device_consents SET revoked_at=now() WHERE device_id IN (SELECT id FROM devices WHERE family_id=? AND user_id=?) AND revoked_at IS NULL", family, target);
         db.update("UPDATE devices SET revoked_at=now(),management_status='REVOKED' WHERE family_id=? AND user_id=? AND revoked_at IS NULL", family, target);
-        access.audit(family, actor, actor.equals(target) ? "MEMBER_LEFT" : "MEMBER_REMOVED", "user", target);
+        access.audit(family, actor, approved > 0 ? "MEMBER_LEAVE_APPROVED" : "MEMBER_REMOVED", "user", target);
     }
     private void revokeIssued(UUID family, UUID user) {
         db.update("UPDATE family_invitations SET revoked_at=now() WHERE family_id=? AND created_by=? AND accepted_at IS NULL AND revoked_at IS NULL", family, user);
@@ -93,7 +118,14 @@ class FamilyController {
         Instant expires = Instant.now().plusSeconds(48 * 3600);
         db.update("INSERT INTO family_invitations(id,family_id,invited_email,invited_role,token_hash,expires_at,created_by) VALUES (?,?,?,?,?,?,?)", id, family, email, body.role(), Tokens.hash(token), Timestamp.from(expires), actor);
         access.audit(family, actor, "INVITATION_CREATED", "invitation", id);
-        return Map.of("id", id, "email", email, "role", body.role(), "token", token, "expiresAt", expires);
+        Map<String, Object> result = new LinkedHashMap<>(Map.of(
+            "id", id, "email", email, "role", body.role(), "token", token, "expiresAt", expires));
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                result.put("emailDelivery", invitationEmail.deliver(email, token));
+            }
+        });
+        return result;
     }
     @GetMapping("/families/{family}/invitations")
     List<Map<String, Object>> invitations(@PathVariable UUID family, Authentication a) {
